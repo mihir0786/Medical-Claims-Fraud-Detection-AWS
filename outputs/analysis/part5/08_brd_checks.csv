@@ -1,0 +1,7 @@
+metric,actual,target,status
+High precision,0.9528985507246377,0.8,PASS
+High FPR,0.0026546865427812946,0.01,PASS
+High + Medium recall,0.7696969696969697,0.7,PASS
+Provider rule explanation agreement,1.0,1.0,PASS
+Claim explanation audit,,1.0,NOT TESTED
+AWS upload-to-completion minutes,,15.0,NOT TESTED

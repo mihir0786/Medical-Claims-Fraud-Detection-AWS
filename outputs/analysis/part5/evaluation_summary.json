@@ -1,0 +1,12 @@
+{
+  "providers": 5392,
+  "positive_labels": 495,
+  "unknown_labels": 0,
+  "prevalence": 0.0918026706231454,
+  "roc_auc": 0.9343935577956408,
+  "average_precision": 0.8193876899603061,
+  "best_in_sample_f1": 0.7962382445141066,
+  "best_threshold": 20,
+  "provider_explanation_agreement": 1.0,
+  "monthly_reconciled": true
+}

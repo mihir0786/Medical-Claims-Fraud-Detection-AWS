@@ -1,0 +1,46 @@
+scenario,baseline_tier,scenario_tier,providers
+Baseline,High,High,276
+Baseline,High,Low,0
+Baseline,High,Medium,0
+Baseline,Low,High,0
+Baseline,Low,Low,4930
+Baseline,Low,Medium,0
+Baseline,Medium,High,0
+Baseline,Medium,Low,0
+Baseline,Medium,Medium,186
+Remove R11,High,High,263
+Remove R11,High,Low,0
+Remove R11,High,Medium,13
+Remove R11,Low,High,0
+Remove R11,Low,Low,4930
+Remove R11,Low,Medium,0
+Remove R11,Medium,High,0
+Remove R11,Medium,Low,27
+Remove R11,Medium,Medium,159
+Remove P05,High,High,273
+Remove P05,High,Low,0
+Remove P05,High,Medium,3
+Remove P05,Low,High,0
+Remove P05,Low,Low,4930
+Remove P05,Low,Medium,0
+Remove P05,Medium,High,0
+Remove P05,Medium,Low,2
+Remove P05,Medium,Medium,184
+Remove both,High,High,261
+Remove both,High,Low,0
+Remove both,High,Medium,15
+Remove both,Low,High,0
+Remove both,Low,Low,4930
+Remove both,Low,Medium,0
+Remove both,Medium,High,0
+Remove both,Medium,Low,27
+Remove both,Medium,Medium,159
+Reduce both to 2,High,High,261
+Reduce both to 2,High,Low,0
+Reduce both to 2,High,Medium,15
+Reduce both to 2,Low,High,0
+Reduce both to 2,Low,Low,4930
+Reduce both to 2,Low,Medium,0
+Reduce both to 2,Medium,High,0
+Reduce both to 2,Medium,Low,27
+Reduce both to 2,Medium,Medium,159

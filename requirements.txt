@@ -1,0 +1,4 @@
+pyspark==3.5.3        # matches AWS Glue 5.0 (Spark 3.5); needs Java locally (17 recommended)
+pandas>=2.1
+numpy>=1.26
+matplotlib>=3.8

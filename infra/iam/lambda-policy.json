@@ -1,0 +1,8 @@
+{"Version": "2012-10-17",
+ "Statement": [
+  {"Effect": "Allow", "Action": ["glue:StartJobRun", "glue:GetJobRun"],
+   "Resource": "arn:aws:glue:__REGION__:__ACCOUNT__:job/__JOB__"},
+  {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::__BUCKET__"},
+  {"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": "arn:aws:s3:::__BUCKET__/reporting/*"},
+  {"Effect": "Allow", "Action": ["sns:Publish"], "Resource": "arn:aws:sns:__REGION__:__ACCOUNT__:__TOPIC__"}
+ ]}

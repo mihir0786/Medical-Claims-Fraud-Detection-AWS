@@ -1,0 +1,12 @@
+rule_id,rule_name,min_hits,min_share_pct,weight,claim_hits,providers_with_any_hit,failed_count,failed_share,failed_both,qualified_providers,qualification_pct
+R01,Duplicate claim submission,3,1.0,15,3943,1068,395,45,433,195,18.258426966292134
+R02,Service dated after beneficiary death,2,0.0,25,973,240,140,0,0,100,41.666666666666664
+R03,Overlapping inpatient stays,2,2.0,15,1453,462,102,61,178,121,26.19047619047619
+R04,Inpatient amount > 2x DRG peer median,2,5.0,15,1250,314,13,79,176,46,14.64968152866242
+R05,Outpatient amount > 3x diagnosis median,3,2.0,10,5566,1528,318,185,848,177,11.583769633507853
+R06,Stay <= 1 day billed >= DRG 90th pct,2,3.0,10,691,119,1,27,53,38,31.932773109243698
+R07,Missing attending physician,3,1.0,5,3413,1385,550,68,461,306,22.093862815884478
+R08,"Impossible dates (end < start, pre-birth)",2,0.0,5,941,552,362,0,0,190,34.42028985507246
+R09,>=3 outpatient claims same patient & day,6,2.0,10,8510,633,240,41,189,163,25.75039494470774
+R10,Amount in top 0.5% for claim type,3,0.5,5,2755,1300,851,37,226,186,14.307692307692308
+R11,Claim with zero months of Part A/B cover,2,0.0,5,5316,1499,392,0,0,1107,73.84923282188126

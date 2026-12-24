@@ -1,0 +1,26 @@
+# generated data and outputs: rebuild with scripts/generate_data.py + run_local.py
+# do not commit real claims data (PHI); check the Kaggle dataset's license before re-uploading its files
+data/raw/*.csv
+outputs/curated/claim_flags/
+outputs/powerbi/flagged_claims.csv
+dist/
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Private material: restore separately, never commit.
+**/provider_risk_scores.csv
+**/flagged_claims.csv
+outputs/learning/
+outputs/reproduced/
+*.parquet
+*.zip
+.env
+.env.*
+.aws/
+*.pem
+*.key

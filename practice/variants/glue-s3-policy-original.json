@@ -1,0 +1,38 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Effect": "Allow",
+            "Action": [
+                "s3:ListBucket"
+            ],
+            "Resource": "arn:aws:s3:::__BUCKET__"
+        },
+        {
+            "Effect": "Allow",
+            "Action": [
+                "s3:GetObject"
+            ],
+            "Resource": [
+                "arn:aws:s3:::__BUCKET__/raw/*",
+                "arn:aws:s3:::__BUCKET__/code/*"
+            ]
+        },
+        {
+            "Effect": "Allow",
+            "Action": [
+                "s3:GetObject",
+                "s3:PutObject",
+                "s3:DeleteObject"
+            ],
+            "Resource": [
+                "arn:aws:s3:::__BUCKET__/curated/*",
+                "arn:aws:s3:::__BUCKET__/reporting/*",
+                "arn:aws:s3:::__BUCKET__/tmp/*",
+                "arn:aws:s3:::__BUCKET__/curated_$folder$",
+                "arn:aws:s3:::__BUCKET__/reporting_$folder$",
+                "arn:aws:s3:::__BUCKET__/tmp_$folder$"
+            ]
+        }
+    ]
+}

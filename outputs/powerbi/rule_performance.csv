@@ -1,0 +1,17 @@
+rule_id,rule_name,rule_level,weight,claims_flagged,claims_flagged_amount,providers_flagged,true_positives,false_positives,precision,false_discovery_rate,false_positive_rate,recall,lift_vs_base_rate,flagged_provider_reimbursement
+R01,Duplicate claim submission,Claim,15,3943.0,5178020.0,195,124,71,0.6359,0.3641,0.0145,0.2505,6.93,53268900.0
+R02,Service dated after beneficiary death,Claim,25,973.0,1293260.0,100,98,2,0.98,0.02,0.0004,0.198,10.68,50173140.0
+R03,Overlapping inpatient stays,Claim,15,1453.0,13842900.0,121,68,53,0.562,0.438,0.0108,0.1374,6.12,90184830.0
+R04,Inpatient amount > 2x DRG peer median,Claim,15,1250.0,34068600.0,46,46,0,1.0,0.0,0.0,0.0929,10.89,34963450.0
+R05,Outpatient amount > 3x diagnosis median,Claim,10,5566.0,6316930.0,177,155,22,0.8757,0.1243,0.0045,0.3131,9.54,64054120.0
+R06,Stay <= 1 day billed >= DRG 90th pct,Claim,10,691.0,10832800.0,38,38,0,1.0,0.0,0.0,0.0768,10.89,32689070.0
+R07,Missing attending physician,Claim,5,3413.0,3779230.0,306,224,82,0.732,0.268,0.0167,0.4525,7.97,110413700.0
+R08,"Impossible dates (end < start, pre-birth)",Claim,5,941.0,1054910.0,190,111,79,0.5842,0.4158,0.0161,0.2242,6.36,70908640.0
+R09,>=3 outpatient claims same patient & day,Claim,10,8510.0,1219050.0,163,108,55,0.6626,0.3374,0.0112,0.2182,7.22,60924560.0
+R10,Amount in top 0.5% for claim type,Claim,5,2755.0,18365880.0,186,131,55,0.7043,0.2957,0.0112,0.2646,7.67,79380220.0
+R11,Claim with zero months of Part A/B cover,Claim,5,5316.0,4947610.0,1107,186,921,0.168,0.832,0.1881,0.3758,1.83,198838960.0
+P01,Claims per beneficiary > peer 95th pct,Provider,15,,,218,213,5,0.9771,0.0229,0.001,0.4303,10.64,80070890.0
+P02,Share of claims by multi-provider physicians > 95th pct,Provider,15,,,214,184,30,0.8598,0.1402,0.0061,0.3717,9.37,78702070.0
+P03,Case-mix-adjusted cost index > 95th pct,Provider,10,,,218,169,49,0.7752,0.2248,0.01,0.3414,8.44,70135840.0
+P04,Avg inpatient diagnosis codes > 95th pct,Provider,10,,,55,54,1,0.9818,0.0182,0.0002,0.1091,10.69,41923850.0
+P05,Total claims > 99th pct of providers,Provider,5,,,58,16,42,0.2759,0.7241,0.0086,0.0323,3.0,27486670.0
