@@ -5,6 +5,8 @@
 
 Healthcare insurers receive large volumes of medical claims, but investigation teams have limited time to review suspicious billing. This project explores how an explainable, rules-based approach can transform raw healthcare data into a prioritized provider investigation queue. I started with local analysis in VS Code, implemented claim and provider risk rules using PySpark, evaluated their performance, and deployed the shared pipeline to AWS in US East (Ohio).
 
+**Data disclosure:** This project uses fully synthetic, Medicare-style claims generated to reflect the structure and selected billing patterns of medical claims data. The four original input files were reproduced byte-for-byte with the generator at seed 42 and full scale. No real patient records are required. Results are experimental and cannot establish clinical validity, real-world fraud detection performance or actual financial savings.
+
 The objective is not to declare a claim or provider fraudulent. It is to identify patterns that merit investigation, estimate associated financial exposure, and give investigators a transparent reason to review a case.
 
 **Project snapshot:** 558,464 claims | 5,392 providers | 16 risk rules | $499.57M total reimbursement | 95.29% High-risk precision against synthetic provider labels.
@@ -19,7 +21,8 @@ The local and AWS pipelines share the same business rules and transformation cod
 
 ```mermaid
 flowchart TD
-    A["Four source CSVs<br/>Beneficiary, Inpatient, Outpatient, Provider Labels"]
+    A["Synthetic claims and beneficiary CSVs<br/>Inpatient, Outpatient, Beneficiary"]
+    LBL["Synthetic provider labels<br/>Train.csv (evaluation only)"]
     A --> B["Local development<br/>VS Code + Python + PySpark"]
     B --> C["Standardize and enrich claims<br/>Union schemas + beneficiary join"]
     C --> D["Validate data<br/>Counts, unique IDs, reimbursement"]
@@ -28,25 +31,25 @@ flowchart TD
     F --> G["Provider-level screening<br/>5 peer-comparison rules"]
     G --> H["Weighted risk score<br/>0–100, High / Medium / Low"]
     H --> I["Provider labels added for evaluation<br/>Precision, recall, FPR, ROC / PR"]
+    LBL --> I
     I --> J["Business analysis<br/>Review queue, rule performance, exposure"]
     B --> K["Deploy shared pipeline to AWS"]
-    K --> L["Amazon S3 raw zone<br/>Upload batch + _READY marker"]
-    L --> M["Lambda trigger configured<br/>Check required files"]
-    M --> N["AWS Glue 5.0<br/>Run shared PySpark transformations"]
+    K --> L["Amazon S3 raw zone<br/>Four CSVs + _READY marker"]
+    L -. "Configured event trigger" .-> M["Lambda checks required files"]
+    M -. "Configured start-job path" .-> N["AWS Glue 5.0<br/>Run shared PySpark transformations"]
+    L --> N
     N --> O["S3 curated zone<br/>Partitioned Parquet tables"]
     N --> P["S3 reporting zone<br/>CSV exports and JSON summary"]
     O --> Q["Glue Crawler and Data Catalog"]
     Q --> R["Amazon Athena<br/>SQL analysis and validation"]
-    P --> S["Business reporting<br/>Power BI design guide"]
+    P --> S["Reporting-ready CSVs<br/>Risk scores, rule and monthly summaries"]
     N -. "Terminal state event" .-> T["EventBridge + notification Lambda"]
     T -. "Configured email path" .-> U["Amazon SNS"]
     R --> J
     S --> J
 ```
 
-The diagram shows both the tested analytical workflow and the intended AWS orchestration. S3, Glue processing, curated outputs, the crawler/catalog and Athena execution are demonstrated. The Lambda trigger, EventBridge and SNS subscription are configured; a complete automated invocation and email delivery were not independently verified. Power BI is a planned reporting layer, not a finished dashboard.
-
-![AWS reference architecture](outputs/figures/architecture.png)
+The diagram shows both the tested analytical workflow and the intended AWS orchestration. S3, Glue processing, curated outputs, the crawler/catalog and Athena execution are demonstrated. The Lambda trigger, EventBridge and SNS subscription are configured; a complete automated invocation and email delivery were not independently verified. The solid paths represent the demonstrated data-processing and analytical stages; the dotted paths represent configured automation. Solid S3-to-Glue linkage represents the successful job reading the raw inputs, not proof that S3 automatically launched that job. The workflow ends with Athena queries, analytical exports and business recommendations.
 
 ### Workflow by project phase
 
@@ -94,20 +97,37 @@ The [Business Requirements Document](docs/BRD.md) defines acceptance targets of 
 
 ## 3. Dataset Overview
 
-The project uses **four fully synthetic Medicare-style CSV files** modeled on the schema of the Healthcare Provider Fraud Detection Analysis dataset. The original supplied files were used during the local and AWS exercises; a subsequent isolated verification regenerated all four files using seed 42 and matched the originals byte-for-byte. No real patient records are required.
+### A. Synthetic data: what was generated and why?
 
-| Dataset | Rows | Grain | Purpose |
-|---|---:|---|---|
-| `Train_Beneficiarydata.csv` | 138,000 | One beneficiary | Demographics, dates of birth/death, Part A/B coverage and chronic conditions |
-| `Train_Inpatientdata.csv` | 40,647 | One inpatient claim | Hospital admission/discharge, DRG, diagnoses, physicians and reimbursement |
-| `Train_Outpatientdata.csv` | 517,817 | One outpatient claim | Dates, primary diagnosis, physicians and reimbursement |
-| `Train.csv` | 5,392 | One provider | Binary simulated `PotentialFraud` label for evaluation only |
+The project uses **four fully synthetic Medicare-style CSV files**, modeled on the schema of the Healthcare Provider Fraud Detection Analysis dataset. They were designed to mimic selected healthcare billing characteristics, rather than reproduce actual patient records or validated clinical distributions. The original supplied files used during the local and AWS exercises were independently regenerated with [generate_data.py](scripts/generate_data.py) at full scale (1.0), seed 42, and matched byte-for-byte.
+
+The synthetic generator creates beneficiary attributes, provider activity, diagnosis and procedure codes, inpatient stays, outpatient encounters and reimbursement values. It then introduces simulated billing abnormalities and assigns a binary provider-level reference label. This gives the project a repeatable dataset for learning and evaluation without requiring sensitive patient records.
+
+| Generation parameter / assumption | How it was represented | What it constrains |
+|---|---|---|
+| Scale and random seed | Full scale (1.0); seed 42 | Repeatability, not real-world representativeness |
+| Entity and claim volume | 138,000 beneficiaries; 5,400 candidate providers; approximately 39,400 inpatient and 508,300 outpatient base claims before injected records | Final volumes differ after simulated patterns and exclusion of providers with no claims |
+| Provider labels | 9.4% positive-provider sampling probability; actual used-provider prevalence 9.18% | This prevalence is an experimental assumption, not a measured industry fraud rate |
+| Beneficiary attributes | Simulated age, coverage, state, chronic conditions and recorded death dates | Simplified demographics, not clinically validated populations |
+| Claim coding and reimbursement | Generated code-like values and skewed cost distributions; different inpatient and outpatient patterns | Not official fee schedules, adjudicated payments or clinically validated coding relationships |
+| Billing patterns | Simulated duplicates, overlapping stays, upcoding proxies, short expensive stays, post-death claims, split billing, high utilization and shared physician activity | Patterns overlap with the detection rules, which can make measured performance optimistic |
+| Imperfect billing and hidden patterns | A subset of positive providers has no deliberately assigned scheme; some negative providers have messy records; ordinary noise is present | False positives and missed positives are possible even in synthetic data |
+| Time | Primarily 2009 service dates, with a few spillover claims in January 2010 | A retrospective batch; no multi-year external validation |
+
+These are design assumptions in the generator, not medical policy or evidence of how fraud occurs in actual populations. The rule thresholds and weights in Sections 5–7 are experimental analytical settings, not universal healthcare payment standards. No training or independent holdout dataset was used for the rule-based baseline. The evaluation measures agreement with the simulated provider labels, not confirmed fraud or recoverable losses.
+
+### B. Input files, data grain and relationships
+
+| Dataset | Rows | Columns | Grain | Purpose |
+|---|---:|---:|---|---|
+| `Train_Beneficiarydata.csv` | 138,000 | 25 | One beneficiary | Demographics, dates of birth/death, Part A/B coverage and chronic conditions |
+| `Train_Inpatientdata.csv` | 40,647 | 30 | One inpatient claim | Admission/discharge dates, DRG, diagnoses, physicians and reimbursement |
+| `Train_Outpatientdata.csv` | 517,817 | 27 | One outpatient claim | Dates, diagnoses, physicians and reimbursement |
+| `Train.csv` | 5,392 | 2 | One provider | Simulated `PotentialFraud` label (Yes / No) for evaluation only |
 
 **Combined claim count:** 40,647 inpatient + 517,817 outpatient = 558,464 claims.
 
-**Provider label distribution:** 495 reference-positive providers (9.18%) and 4,897 reference-negative providers (90.82%). The labels are at provider grain; they are not ground-truth labels for individual claims.
-
-### Data relationships
+**Provider label distribution:** 495 reference-positive providers (9.18%) and 4,897 reference-negative providers (90.82%). This imbalance matters when we evaluate the system: most providers are negative, so accuracy alone is misleading. A positive provider label does not make every claim submitted by that provider fraudulent.
 
 ```mermaid
 erDiagram
@@ -118,17 +138,53 @@ erDiagram
     PROVIDER ||--|| PROVIDER_LABEL : Provider
 ```
 
-This is a conceptual relationship diagram: the provider entity is derived from the claims, and its label comes from Train.csv. Inpatient and outpatient data are standardized and unioned into one claim table. Beneficiary data enriches each claim through a left join, preserving claims that have missing beneficiary information. Provider features are then aggregated and scores produced; labels are joined **after scoring**, for evaluation.
+| Key | How it is used |
+|---|---|
+| `BeneID` | Beneficiary identifier linking the claim to demographic and coverage data; many claims can belong to one beneficiary |
+| `ClaimID` | Unique record identifier; used for reconciliation and deterministic duplicate-pattern ordering |
+| `Provider` | Provider identifier linking multiple claims and the provider-level label; the grain used for risk scoring |
+| `AttendingPhysician` | Used to count providers associated with a physician, supporting a shared-physician indicator |
+| `DiagnosisGroupCode` (DRG) | Inpatient peer group for comparing reimbursement across broadly similar hospital stays |
+| `ClmDiagnosisCode_1` | Primary diagnosis used as the outpatient reimbursement peer group |
 
-### Data availability and reproducibility
+The provider entity in the diagram is conceptual: it is derived by aggregating claims, rather than read from a separate provider master table. The provider label is joined **after scoring**, so the label itself does not directly determine the risk score.
 
-Place the verified reference CSVs in [data/raw/](data/raw/). If the exact files have been added to your clone, use them directly. If not, restore the original synthetic inputs or use:
+### C. Basic data filtering and preparation for ETL
+
+The goal of data preparation is to establish a common, reliable analytical grain while retaining unusual records that may be evidence of billing problems. This is not a workflow that automatically removes all outliers or duplicates.
+
+| Preparation step | What the pipeline actually does | Why it matters |
+|---|---|---|
+| Read and inventory | Read CSV headers; inspect counts and raw columns during local practice | Understand the dataset and confirm expected inputs |
+| Normalize missing values | Convert trimmed blank strings and `NA` to null | Make missing physician and optional fields easier to detect consistently |
+| Standardize schema | Map source names to common claim IDs, dates, amounts and physician fields; cast dates and numeric values | Enable a reliable union and comparable calculations |
+| Classify by claim type | Mark inpatient or outpatient explicitly; assign null to fields such as DRG and admission/discharge for outpatient records | Avoid applying hospital-stay rules to outpatient visits |
+| Select useful fields | Keep a common 17-column claim schema; derive diagnosis and procedure-code counts from non-null source codes | Preserve features needed for screening without carrying every raw column |
+| Merge claim files | Union inpatient and outpatient rows by column name; do not join them to each other on beneficiary | Preserve all 558,464 claim rows without a many-to-many multiplication |
+| Enrich using beneficiary data | Left join on beneficiary ID, selecting coverage, state, age-related dates and chronic conditions | Preserve claims even where beneficiary information is missing |
+| Reconcile | The local exercise checked claim rows, unique IDs and total reimbursement | Detect unexpected row loss, duplication or financial changes |
+
+**What is filtered, grouped and sorted?**
+
+- Inpatient claims are filtered separately to calculate DRG peer medians and percentiles; outpatient claims are filtered separately for primary-diagnosis peer benchmarks. These are analytical subsets, not permanent deletions from the claim table.
+- Shared physician statistics exclude missing attending-physician IDs from the physician-to-provider relationship count.
+- Duplicate patterns are grouped using beneficiary, provider, claim type, service dates, primary diagnosis and reimbursement. Within each group Spark orders by claim ID, then flags copies after the first.
+- Overlapping stays are detected by ordering each beneficiary's records by admission date (then claim ID) and comparing the current admission with the maximum earlier discharge date.
+- Same-day outpatient patterns are grouped by beneficiary, provider, claim type and start date; counting claims in that group does not require global row sorting.
+- The provider table is grouped by provider ID and later ranked by risk score, followed by reimbursement. Service-month groupings support trend analysis.
+- Minimum peer counts restrict when selected rules can fire; they do not remove small providers or claims from the main dataset. If a rule condition evaluates to null it is treated as not triggered by the current implementation, which is a limitation to monitor.
+
+Suspicious duplicate submissions, date inconsistencies and extreme payments are **retained and flagged**, not silently deduplicated or discarded. A malformed record can be a data-quality issue rather than fraud; either way it deserves an auditable treatment. The pipeline does not globally sort a CSV by date or apply a blanket row filter to the original population.
+
+### D. Data availability and reproducibility
+
+Place the four verified synthetic CSVs in [data/raw/](data/raw/). Use them directly when available in your local clone; otherwise restore the original files or generate the reference batch:
 
 ```bash
-python scripts/generate_data.py --seed 42
+python scripts/generate_data.py --seed 42 --scale 1.0
 ```
 
-This optional generator produces synthetic claims, providers, beneficiary attributes and simulated billing schemes; it is not mandatory when the CSVs are already present. Never rerun it over inputs you wish to preserve. The exact originals were verified using the generator's default scale (1.0) and seed (42). The earlier data-lineage notes and raw-directory instructions reflect the initial, unverified provenance assessment; the subsequent byte-for-byte check supersedes that assessment for these four files only. The claim service dates primarily represent 2009; the observed AWS processing batch date (2026-12-19) is not the period of medical service. A few spillover records appear in January 2010.
+Generation is **optional** when the original inputs are already present. Do not overwrite input files that you wish to retain. Earlier data-lineage and raw-directory notes reflected the initial unverified provenance assessment; the later byte-for-byte check supersedes that assessment for these four files only. The AWS processing batch date (2026-12-19) is separate from the simulated 2009 dates of medical service.
 
 ---
 
@@ -136,14 +192,18 @@ This optional generator produces synthetic claims, providers, beneficiary attrib
 
 ### A. Extract, transform and enrich
 
-The inpatient and outpatient files contain different columns. An inpatient claim can include diagnosis-related group (DRG), admission and discharge dates, while an outpatient claim usually does not.
+Building on the raw-data preparation in Section 3, the ETL creates one standardized claim table and enriches it with beneficiary information. The core steps, expressed as pseudocode, are:
 
-1. Read the four input CSVs; normalize blanks and `NA` to null.
-2. Select a consistent claim schema, cast dates, reimbursement and deductible values, and count diagnosis/procedure codes.
-3. Add a claim-type indicator and combine the two claim tables using union by column name.
-4. Join beneficiary attributes on the beneficiary ID.
-5. Derive age at claim start, length of stay, claim duration, chronic-condition count and service month.
-6. Reconcile input and output counts, unique claim IDs and reimbursement before risk analysis.
+```text
+READ source CSVs and normalize missing values
+STANDARDIZE inpatient and outpatient columns; retain claim type
+UNION claims, then LEFT JOIN beneficiary data using beneficiary ID
+DERIVE age, stay length, claim duration, chronic-condition count and service month
+VALIDATE record counts, unique claim IDs and reimbursement in local checks
+CALCULATE peer benchmarks, rule flags and provider-level features
+```
+
+The 17-column standardized schema becomes a 28-column enriched claim table. Age and length of stay are derived from dates; chronic-condition count is the number of chronic-condition codes marked 1. Claim duration and hospital length of stay are date differences, not inclusive day counts.
 
 The local practice session verified **558,464 input claims, 558,464 processed claims, 558,464 unique claim IDs and $499,570,320 reimbursement**. The standardized table had 17 columns; the beneficiary-enriched table had 28 columns.
 
@@ -169,6 +229,7 @@ The peer-cost ratio is calculated as claim reimbursement divided by its peer med
 | Minimum count and percentage conditions | Avoid converting one isolated anomaly into a repeated-provider pattern | Small or rare providers may be missed |
 | Explainable weighted rules | Investigators can trace each score to specific evidence | Weights and thresholds are judgment-based |
 | Retrospective label evaluation | Quantify investigation yield and misses without needing a trained model | Synthetic labels do not demonstrate real-world generalization |
+| Empirical peer comparisons rather than a fitted predictive model | Learn an interpretable baseline without a separate model-training workflow | Not a substitute for independent validation or clinically richer methods |
 | AWS Glue + S3 + Athena | Practice managed Spark, durable data zones and on-demand SQL | Cloud setup adds cost, IAM and monitoring requirements |
 
 ---
@@ -219,34 +280,199 @@ These are observed approximate percentile cutoffs from the AWS batch, not univer
 
 ## 7. Risk Scoring and Investigation Prioritization
 
-### Weighted score
+### A. The idea: from suspicious claims to provider investigations
 
-```text
-For each provider:
-    aggregate claim counts and flag counts
-    qualify each claim rule using minimum hits AND minimum share
-    calculate five provider comparison flags
-    risk_points = sum(weight for each qualified rule)
-    risk_score  = min(100, risk_points)
-    assign risk tier and retain all triggered rule IDs
-    rank by risk score descending, then reimbursement descending
+One unusual claim may be a legitimate exception or data-entry error. Investigators need a way to distinguish isolated claim-level anomalies from recurring provider-level patterns. The system therefore works at **two different levels**:
+
+- **Claim-level flag:** a particular claim matches one or more of the eleven rules. The claim is retained along with its reason codes for review.
+- **Provider-level risk score:** a provider receives points for qualified claim-level patterns and any of the five provider-level rules it triggers. The resulting index is used to rank providers, not to declare fraud.
+
+```mermaid
+flowchart LR
+    A["Individual claims"] --> B["11 claim rule flags"]
+    B --> C["Count hits and share for each provider"]
+    C --> D["Require both minimum hits and minimum share"]
+    A --> E["Aggregate provider behavior"]
+    E --> F["5 provider-level rules"]
+    D --> G["Add weights for qualified rules only"]
+    F --> G
+    G --> H["Cap total at 100"]
+    H --> I["High / Medium / Low"]
+    I --> J["Rank by score, then reimbursement"]
 ```
 
-The score is an explainable risk index, **not a calibrated probability of fraud**.
+### B. How the score is calculated
 
-| Risk tier | Score | Suggested business action |
-|---|---:|---|
-| High | 40–100 | Prioritize for SIU investigation; BRD target within 10 business days |
-| Medium | 20–39 | Desk review / supporting documentation; BRD target within 30 days |
-| Low | 0–19 | Monitor and sample where appropriate; no automatic clearance |
+1. **Group claims by provider.** Calculate total claims, flagged claims, reimbursement and other provider features.
+2. **Qualify each claim rule at provider level.** For each rule, calculate `flagged share = hits for that rule / all claims submitted by the provider`. Both the count and share must meet the rule-specific minimum in Section 5. This prevents a handful of unusual claims at a large provider from automatically adding a repeated-pattern weight.
+3. **Evaluate the five provider rules.** These are direct provider-level comparisons with eligible peer thresholds, so the claim-rule hit/share conditions do not apply to them.
+4. **Add the weights.** A qualified rule contributes its weight **once per provider**, regardless of how many individual claims activated it. An unqualified rule contributes zero.
+5. **Cap the score and assign a tier.** Risk score = minimum of 100 and the total points. Sort the review queue by descending risk score, then descending total reimbursement.
 
-For example, a provider qualifying for R02 (25 points), R01 (15 points) and P01 (15 points) receives a score of 55 and is assigned High risk. It can be reviewed with the three contributing rule IDs rather than a black-box number.
+The weights represent the relative importance assigned to signals in the project requirements; they are not learned probabilities or clinically calibrated estimates of risk.
+
+### C. Worked example (illustrative provider)
+
+Assume a provider submitted 100 claims. Three claims matched duplicate submission (R01), two matched service after recorded death (R02), and two matched outpatient reimbursement anomaly (R05). Its claims-per-beneficiary statistic also qualifies for P01. All other rules are unqualified.
+
+| Rule | Observed hits or provider indicator | Qualification requirement | Qualified? | Points |
+|---|---|---|---|---:|
+| R01 — duplicate submission | 3 / 100 = 3% | At least 3 hits AND 1% share | Yes | 15 |
+| R02 — service after death | 2 / 100 = 2% | At least 2 hits AND 0% share | Yes | 25 |
+| R05 — outpatient cost anomaly | 2 / 100 = 2% | At least 3 hits AND 2% share | No | 0 |
+| P01 — high claims per beneficiary | Above eligible peer cutoff | ≥20 claims and higher than peer p95 | Yes | 15 |
+| Other rules | Not qualified | Rule-specific | No | 0 |
+| **Total** | | | | **55** |
+
+**Risk score = min(100, 15 + 25 + 0 + 15) = 55 → High risk.**
+
+Even though R05 did not add points, its two individual claims remain flagged. The investigation reviewer can inspect them along with all contributing rule reasons. By contrast, 3 duplicate hits in a provider with 1,000 claims is just 0.3%, so R01 would not qualify at provider level despite meeting its count requirement.
+
+### D. Risk tiers and what the business should do
+
+| Risk tier | Score | Observed providers | Suggested action (BRD) |
+|---|---:|---:|---|
+| High | 40–100 | 276 | Prioritized SIU investigation; target within 10 business days |
+| Medium | 20–39 | 186 | Desk review and supporting evidence; target within 30 days |
+| Low | 0–19 | 4,930 | Monitor and sample; low risk is not automatic clearance |
+
+The rule flags explain *why* a provider is selected. The priority ranking explains *which cases to review first*. If two providers have the same risk score, the one with more total reimbursement is ranked first because a larger payment portfolio can represent greater potential exposure. It is only a tiebreaker; a large payment total alone is not proof of improper billing.
+
+**Important:** A risk score of 55 is not a 55% probability of fraud, and a score of 100 does not establish certainty. The score is an explainable ranking index. The next section evaluates whether its prioritization is useful against the known synthetic reference labels.
 
 ---
 
 ## 8. Results and Statistical Evaluation
 
-**Source:** [AWS run summary](outputs/aws/2026-12-19/run_summary.json), batch 2026-12-19, Ohio (`us-east-2`), and [retrospective evaluation metrics](outputs/analysis/part5/01_baseline_metrics.csv) calculated against the AWS-exported provider table.
+### A. Why did we perform statistical evaluation?
+
+Creating fraud-risk rules is only the first step. We need to know whether providers ranked highest by the rules actually correspond to the simulated positive reference labels, whether the system overlooks positive providers, and whether the review queue is practical for a business team. The evaluation is carried out **at provider level**, not claim level.
+
+Our approach is to use the fixed risk score as a screening index, compare its selected providers with the known synthetic labels, and test how changing a score threshold alters investigation decisions. We do not train a model or claim out-of-sample predictive performance. Labels are used after scoring; however, because the generator introduces related billing patterns and both the evaluation and threshold analysis use the same batch, the results are optimistic and retrospective.
+
+Source: [AWS run summary](outputs/aws/2026-12-19/run_summary.json) (December 19, 2026, Ohio) and [Part 5 evaluation outputs](outputs/analysis/part5/), calculated using the AWS-exported provider scores. The evaluation has 5,392 known labels and zero unknown labels.
+
+### B. First, why precision and recall instead of accuracy?
+
+Only 495 out of 5,392 providers (9.18%) have a positive reference label, while 4,897 (90.82%) have a negative label. This is an imbalanced dataset.
+
+Imagine an approach that predicts **every provider as negative**. It would correctly classify all 4,897 negative-label providers, giving **90.82% accuracy**, while detecting zero of the 495 positive-label providers. Its recall would be 0%, and precision is undefined because nothing was selected. That is not useful to a fraud investigation team, even though its accuracy looks impressive.
+
+In this business context, two mistakes matter in different ways:
+
+- A **false positive** sends a negative-reference provider to investigation. It adds workload and may create unnecessary requests for records or disruption for a legitimate provider.
+- A **false negative** misses a positive-reference provider. It can leave suspicious patterns outside the review queue.
+
+A true positive (TP) is a selected positive-reference provider, and a true negative (TN) is a negative-reference provider that was not selected. Together with FP and FN, these make up the confusion matrix.
+
+Precision tells us how productive the selected investigation queue is; recall tells us how much of the known positive population that queue covers. Neither is sufficient alone: selecting only one obvious case can yield perfect precision while missing most cases, and investigating every provider yields 100% recall while introducing substantial workload.
+
+| Metric | Calculation | Plain-language meaning |
+|---|---|---|
+| Precision | TP / (TP + FP) | Of the providers we selected, what share has a positive reference label? |
+| Recall (sensitivity) | TP / (TP + FN) | Of all positive reference providers, how many did we select? |
+| False-positive rate (FPR) | FP / (FP + TN) | Of all negative reference providers, how many were selected unnecessarily? |
+| False discovery rate (FDR) | FP / (TP + FP) | What share of the selected queue has a negative reference label? |
+| F1 score | 2 × precision × recall / (precision + recall) | Harmonic mean of precision and recall; a balance indicator, not a business cost model |
+| Accuracy | (TP + TN) / total providers | Overall agreement; reported as context, but not the primary decision criterion |
+
+FPR and FDR are different: one measures the burden across all negative-reference providers, the other measures the negative-label share among investigators' cases. Both matter for payment integrity.
+
+### C. Confusion matrices: what did we detect and miss?
+
+The confusion matrix simply counts four outcomes when we treat a provider selected for review as a positive prediction. The words true and false refer to the **synthetic provider labels**, not verified fraud findings.
+
+**High only: risk score ≥40**
+
+| Actual synthetic reference label | Selected for review | Not selected | Total |
+|---|---:|---:|---:|
+| Positive | **263 (TP)** | 232 (FN) | 495 |
+| Negative | 13 (FP) | **4,884 (TN)** | 4,897 |
+| Total | 276 | 5,116 | 5,392 |
+
+**High + Medium: risk score ≥20**
+
+| Actual synthetic reference label | Selected for review | Not selected | Total |
+|---|---:|---:|---:|
+| Positive | **381 (TP)** | 114 (FN) | 495 |
+| Negative | 81 (FP) | **4,816 (TN)** | 4,897 |
+| Total | 462 | 4,930 | 5,392 |
+
+![Comparison of confusion matrices for High and High plus Medium](outputs/analysis/part5/09_confusion_matrix_comparison.png)
+
+*What the graph says:* Adding Medium reduces the number of missed positive providers from 232 to 114, but increases negative-label investigations from 13 to 81. The [original High-risk matrix](outputs/analysis/part5/01_confusion_matrix.png) is also preserved.
+
+**Example calculations (High + Medium):** precision = 381 / 462 = 82.47%; recall = 381 / 495 = 76.97%; FPR = 81 / 4,897 = 1.65%. The same calculations at the High-only threshold give precision of 95.29%, recall of 53.13% and FPR of 0.27%.
+
+**What if we interpret “above 20” literally?** Because scores are integers, `score > 20` is equivalent to `score >= 21`. It excludes the 64 providers scoring exactly 20, including 28 positive and 36 negative labels. This is a separate sensitivity scenario, not the configured High + Medium rule.
+
+| Actual synthetic reference label — score >20 | Selected for review | Not selected | Total |
+|---|---:|---:|---:|
+| Positive | 353 (TP) | 142 (FN) | 495 |
+| Negative | 45 (FP) | 4,852 (TN) | 4,897 |
+| Total | 398 | 4,994 | 5,392 |
+
+### D. Threshold selection: why consider both High and Medium?
+
+A threshold is the minimum score required to select a provider for review. Lowering it broadens detection coverage, but can also bring more negative-label providers into the queue. Raising it usually increases precision and reduces workload at the cost of recall. The appropriate threshold is a business decision, not just a statistical one.
+
+![Threshold sensitivity — precision, recall, F1 and FPR across minimum scores](outputs/analysis/part5/02_threshold_sensitivity.png)
+
+*What the graph says:* The horizontal axis is the minimum risk score; the vertical axis shows four evaluation metrics. Read the vertical dashed lines at 20 and 40. Higher thresholds reduce recall because fewer providers are selected. Precision generally rises, while the F1 score peaks around the lower cutoff. At the highest thresholds, even perfect observed precision is not useful if nearly all positive-reference providers are missed. The stepped shape reflects discrete weighted scores.
+
+| Metric | High only (≥40) | High + Medium (≥20) | Sensitivity: strictly >20 |
+|---|---:|---:|---:|
+| Providers reviewed | 276 | **462** | 398 |
+| Population reviewed | 5.12% | 8.57% | 7.38% |
+| True positives | 263 | **381** | 353 |
+| False positives | **13** | 81 | 45 |
+| False negatives | 232 | **114** | 142 |
+| True negatives | 4,884 | 4,816 | 4,852 |
+| Precision | **95.29%** | 82.47% | 88.69% |
+| Recall | 53.13% | **76.97%** | 71.31% |
+| FPR | **0.27%** | 1.65% | 0.92% |
+| FDR | 4.71% | 17.53% | 11.31% |
+| F1 score | 68.22% | **79.62%** | 79.06% |
+| Accuracy (secondary) | 95.46% | 96.38% | 96.53% |
+| Flagged reimbursement covered | $54.10M | **$61.57M** | $59.28M |
+
+![Direct comparison of investigation workload, precision, recall and F1](outputs/analysis/part5/08_strategy_comparison.png)
+
+*What the graph says:* Reviewing High + Medium requires only 8.57% of the provider population, versus 5.12% for High alone. The combined queue sacrifices 12.82 percentage points of precision in exchange for 23.84 percentage points of recall and an 11.40-point gain in F1.
+
+**What did we learn from the sweep?** The best in-sample F1 was 79.62% at minimum scores 16–20 (the same selected queue because of the discrete score values). Threshold 20 is the configured and most interpretable boundary of the Medium tier. Threshold 40 is intentionally stricter for escalation to High. The strictly-above-20 variant is a useful intermediate operating point, but was not deployed as a separate tier.
+
+| Business objective | Recommended operating point | Reason |
+|---|---|---|
+| Limited investigation resources or strict false-positive control | High only (≥40) | 276 cases, 95.29% precision and only 13 negative-label reviews; misses 232 positives |
+| Broader detection and best observed precision-recall balance | High + Medium (≥20) | 462 cases, 76.97% recall and highest observed F1; adds 68 negative-label reviews relative to High only |
+| Intermediate workload where a stricter review cutoff is required | Test >20 as a sensitivity scenario | 398 reviews and 71.31% recall; 0.92% FPR on this batch, but excludes score-20 providers and requires independent validation |
+
+**Recommended workflow:** prioritize High cases for formal investigation and include Medium cases for a lower-cost desk review, escalating only when further evidence warrants it. This is consistent with the BRD and avoids treating every selected provider as a confirmed fraud case. High + Medium recall of at least 70% is the business coverage target, while High-only precision of at least 80% and FPR at most 1% are the stricter escalation targets. Applying the 1% High-only FPR target to the combined queue would be a different requirement; the configured combined queue has 1.65% FPR.
+
+[Baseline metrics (CSV)](outputs/analysis/part5/01_baseline_metrics.csv) · [Full threshold sweep (CSV)](outputs/analysis/part5/02_threshold_sweep.csv)
+
+### E. ROC and precision-recall curves: does ranking work across thresholds?
+
+A confusion matrix measures one cutoff; it does not tell us whether risk scores generally rank reference-positive providers above reference-negative providers. These two curves evaluate the same fixed risk scores across cutoffs.
+
+![ROC curve using AWS provider scores](outputs/analysis/part5/03_roc_curve.png)
+
+*What the graph says:* The ROC curve plots recall (true-positive rate) against the false-positive rate. Its area under the curve is **0.9344**, compared with 0.5 for random ranking. This indicates strong discrimination on the synthetic batch: a randomly selected positive-reference provider tends to have a higher score than a randomly selected negative-reference provider (with tied scores counted appropriately). ROC AUC is not the percentage of fraudulent providers detected and does not identify the best review threshold on its own.
+
+![Precision-recall curve using AWS provider scores](outputs/analysis/part5/04_precision_recall_curve.png)
+
+*What the graph says:* Precision is plotted against recall as the threshold changes. Average Precision (AP) is **0.8194**, well above the positive-label prevalence baseline of 0.0918. Precision drops as the system attempts to capture nearly all positive providers. This helps estimate investigator workload at different levels of detection coverage. The PR curve is especially important here because the negative-reference population is much larger than the positive population; an apparently small FPR can still create many negative-label reviews.
+
+ROC and PR complement the threshold table. We did not use ROC AUC alone because it can obscure workload and class-imbalance concerns. F1 also assigns equal emphasis to the two metrics, whereas missed cases and unnecessary investigations may have different costs in practice. Average Precision summarizes the ranking's precision-recall performance; it is not the precision of a specific queue.
+
+[Curve points (CSV)](outputs/analysis/part5/03_roc_pr_points.csv) · [Evaluation summary (JSON)](outputs/analysis/part5/evaluation_summary.json)
+
+### F. How the risk scores and risk tiers are distributed
+
+![Risk score distribution — original local reference visualization](outputs/figures/risk_score_distribution.png)
+
+*What the graph says:* Most negative-label providers are concentrated at low scores; positive-label providers are more common at higher scores. The distributions still overlap, particularly at lower scores. The vertical lines at 20 and 40 are tier boundaries. The logarithmic count axis helps show smaller high-score groups. This is the original local reference chart; AWS evaluation values below come from the actual cloud batch.
 
 | Metric | Observed result |
 |---|---:|
@@ -256,15 +482,13 @@ For example, a provider qualifying for R02 (25 points), R01 (15 points) and P01 
 | Total reimbursement | $499,570,320 |
 | Reimbursement associated with flagged claims | $80,404,700 (16.09%) |
 | High-risk providers | 276 (5.12% of providers) |
-| High-risk precision / recall | 95.29% / 53.13% |
+| High-only precision / recall | 95.29% / 53.13% |
 | High + Medium precision / recall | 82.47% / 76.97% |
 | ROC AUC / Average Precision | 0.9344 / 0.8194 |
 | Successful Glue run | 2 min 30 sec; 2 DPUs |
 
-### Risk tier distribution
-
 | Tier | Providers | Reference-positive | Claims | Total paid | Flagged claim reimbursement |
-|---|---:|---:|---:|---:|---:|
+|---|---:|---:|---:|---:|---:|---:|
 | High | 276 | 263 | 83,960 | $129.28M | $54.10M |
 | Medium | 186 | 118 | 37,911 | $40.40M | $7.47M |
 | Low | 4,930 | 114 | 436,593 | $329.89M | $18.84M |
@@ -272,39 +496,33 @@ For example, a provider qualifying for R02 (25 points), R01 (15 points) and P01 
 
 ![Risk tiers — original local reference visualization](outputs/figures/tier_summary.png)
 
-### Precision, recall and false positives
+*What the graph says:* High and Medium contain a small proportion of all providers, but a much greater share of positive labels. The reimbursement bars represent total payments in each tier, not flagged or fraudulent dollars. The large payment portfolio in Low is another reason to sample and monitor that tier.
 
-The base reference-positive prevalence is 9.18%. Evaluation is done against the provider label, not individual claim labels.
+### G. Why this set of evaluation methods instead of alternatives?
 
-| Strategy | Reviews | True positives | False positives | False negatives | Precision | Recall | FPR |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| High only (score ≥40) | 276 | 263 | 13 | 232 | 95.29% | 53.13% | 0.27% |
-| High + Medium (score ≥20) | 462 | 381 | 81 | 114 | 82.47% | 76.97% | 1.65% |
+| Method selected | Alternative | Why the selected method is useful for medical claims | Important limitation |
+|---|---|---|---|
+| Confusion matrix; precision, recall and FPR | Accuracy alone | Makes missed detections and unnecessary reviews explicit in an imbalanced population | Depends on trustworthy labels and clear unit of analysis |
+| Threshold sensitivity + review capacity | Single fixed cutoff without evaluation | Connects risk scores with investigator resources and the cost of missed patterns | Same-batch thresholds must be independently validated |
+| PR curve and Average Precision, supported by ROC AUC | ROC AUC as the only ranking metric | Shows how queue yield changes with detection coverage when positive providers are uncommon | Neither metric proves financial benefit or clinical appropriateness |
+| Rule performance and ablation | Treat all rules as equally reliable | Allows investigators to trace poor performance to specific screening logic | Rules overlap; single-rule results are not independent causal effects |
+| Explainable provider-level weighted rules | Supervised classifier or unsupervised anomaly model | Can be implemented without a trained model, with explicit billing-related explanations and auditable review priorities | A well-validated model may improve coverage or ranking; the baseline is not proven superior |
+| Flagged reimbursement and workload scenarios | Claim amount alone or assuming every flagged dollar is a loss | Connects detection to financial exposure and investigation volume without conflating exposure with recovery | Actual investigation cost and loss outcomes are unavailable |
 
-- **Precision** = TP / (TP + FP): how many reviewed providers carry a positive label.
-- **Recall** = TP / (TP + FN): what share of all positive labels is captured.
-- **FPR** = FP / (FP + TN): what share of negative-label providers is selected.
-- **False discovery rate** = FP / (TP + FP): share of the selected queue with negative labels (4.71% for High; 17.53% for High + Medium).
-- **ROC AUC** measures ranking discrimination across score cutoffs. **Average Precision** summarizes the precision–recall relationship, especially useful with an imbalanced positive class.
+The method is efficient **as a learning demonstration and a potentially useful triage design**, because a small case queue captures a large share of synthetic positive providers and each score has traceable contributing rules. We have not measured production investigation time, clinical correctness, loss reduction, or comparative model performance. More sophisticated models, independently labeled real-world data, cost-sensitive threshold optimization and random audits would be valuable extensions rather than excluded forever.
 
-An all-negative prediction would be 90.82% accurate while identifying no positive providers. This is why accuracy alone is not an appropriate performance measure for this project.
-
-![AWS evaluation confusion matrix](outputs/analysis/part5/01_confusion_matrix.png)
-
-![Precision-recall curve using AWS provider scores](outputs/analysis/part5/04_precision_recall_curve.png)
-
-### Business requirements validation
+### H. Business requirements validation
 
 | BRD requirement | Target | Observed | Status |
 |---|---:|---:|---|
 | High-tier precision | ≥80% | 95.29% | Pass |
 | High-tier false-positive rate | ≤1% | 0.27% | Pass |
 | High + Medium recall | ≥70% | 76.97% | Pass |
-| Provider score explanation agreement | 100% | 100% | Pass |
+| Provider rule explanation agreement | 100% | 100% | Pass |
 | Full claim explanation audit | 100% | Not independently tested | Open |
 | Upload-to-completion duration | <15 minutes | Successful Glue job 2m30s, not full end-to-end SLA | Open |
 
-The evaluation is in-sample and retrospective. Very high rule precision is partly explained by synthetic patterns designed around the same kinds of rules.
+[BRD checks (CSV)](outputs/analysis/part5/08_brd_checks.csv). Passing the tested requirements demonstrates that the synthetic prototype achieved its stated acceptance targets, not that a production system has been validated.
 
 ---
 
@@ -330,7 +548,9 @@ Compared with a hypothetical strategy that reviews all 5,392 providers, these qu
 
 [Investigation capacity calculation (CSV)](outputs/analysis/part4/07_investigation_capacity.csv)
 
-![Threshold sensitivity](outputs/analysis/part5/02_threshold_sensitivity.png)
+![Investigations selected against the number of positive reference providers identified](outputs/analysis/part5/10_investigation_capacity.png)
+
+*What the graph says:* The ranked queue captures more simulated positive providers at each evaluated budget than the expected yield of random selection at the 9.18% base rate. For example, 100 ranked reviews identified 100 positive labels, versus about 9.18 expected under random review in this batch. The curve flattens at larger budgets: each additional review tends to contribute less. This is a retrospective simulation, not a guarantee about future investigations.
 
 ### B. Where is flagged financial exposure concentrated?
 
@@ -361,6 +581,8 @@ The following results evaluate each rule's **qualified provider flag** against t
 
 ![Rule performance using AWS provider labels](outputs/analysis/part5/05_rule_performance.png)
 
+*What the graph says:* Some rules produce a highly precise but small queue, while others identify more positives with lower precision. R11 yields many negative-label reviews; P05 is also below the BRD's 30% rule-precision screening level. A low-precision signal might remain useful in combination with other rules, so we test the effect of removing it before recommending a change.
+
 **Recommendation:** review R11 and P05 as candidates for reweighting, stronger eligibility logic or removal. A high volume of alerts is not the same thing as a useful rule.
 
 #### Rule-removal experiment (not deployed)
@@ -376,6 +598,8 @@ Removing both weak rules in the counterfactual produces nine fewer false positiv
 
 ![Ablation comparison](outputs/analysis/part5/06_ablation_comparison.png)
 
+*What the graph says:* Recomputing scores after removing weak rules increases High-only precision slightly but lowers recall. Removing both R11 and P05 reduces negative-label cases from 13 to 4 (and the total review queue from 276 to 261). Six formerly detected positive labels are missed, so improvement is not unconditional. This is an ablation (remove a component and reevaluate), not a deployed change or causal proof.
+
 ### D. What does monthly monitoring show?
 
 The monthly output tracks claim volume, total reimbursement, flagged amounts and flagged rates. October 2009 had the highest full-month flagged reimbursement in this batch ($8.14M), equivalent to approximately 18.04% of that month's reimbursement.
@@ -385,6 +609,8 @@ Use both absolute amounts and rates, because a month with more claims can natura
 [Monthly summary (CSV)](outputs/aws/2026-12-19/monthly_summary.csv)
 
 ![Monthly trends from AWS export](outputs/analysis/part5/07_monthly_trends.png)
+
+*What the graph says:* The blue series is total reimbursement, the orange series is reimbursement submitted by High-tier providers, and the green series is reimbursement associated with flagged claims. October's green-series peak suggests a month to inspect. High-tier provider reimbursement and flagged reimbursement overlap and should not be summed. The chart displays 2009 full-month totals, not the three January 2010 spillover claims.
 
 **Business value:** the project provides a measurable way to prioritize a limited review queue, understand the financial exposure associated with alerts, and refine high-noise rules. None of the flagged dollars represent proven fraud, recovered funds or actual financial savings.
 
@@ -418,7 +644,7 @@ The five catalog tables support structured SQL analysis of claim flags, risk sco
 - **Curated zone:** five partitioned Parquet datasets by batch ID for efficient analytical queries.
 - **Reporting zone:** five CSV exports and JSON run summary, suitable for BI imports.
 - **Flagged-claims reporting extract:** includes rule-flagged claims plus claims from High-risk providers, so it is larger than the count of unique claim-rule flags.
-- **Power BI:** a [dashboard design guide](powerbi/POWER_BI_GUIDE.md) is provided for executive KPIs, investigation queue, rule performance and claim drill-through. An implemented PBIX is not included.
+- **Completed reporting:** Athena SQL queries, exported summary tables and Python-generated analytical charts. No BI dashboard was implemented in this project.
 
 ---
 
@@ -435,8 +661,8 @@ The five catalog tables support structured SQL analysis of claim flags, risk sco
 | [glue/](glue/), [lambda/](lambda/), [infra/](infra/) | AWS job, event handlers, CLI deployment/teardown and IAM |
 | [sql/](sql/) | Athena SQL investigation queries |
 | [outputs/aws/2026-12-19/](outputs/aws/2026-12-19/) | Actual cloud aggregate CSVs and JSON summary |
-| [outputs/analysis/](outputs/analysis/) | Aggregate retrospective analysis, sensitivity scenarios and charts |
-| [outputs/curated/](outputs/curated/), [outputs/powerbi/](outputs/powerbi/) | Original local reference summaries and BI-ready aggregates |
+| [outputs/analysis/](outputs/analysis/) | Aggregate retrospective analysis, sensitivity scenarios and charts (including three README comparison figures derived from the stored CSVs) |
+| [outputs/curated/](outputs/curated/) | Original local reference summaries |
 | [outputs/figures/](outputs/figures/) | Original analytical charts and architecture |
 | [docs/](docs/), [practice/](practice/) | Report, requirements, lineage, screenshots, troubleshooting and original practice variants |
 
@@ -485,7 +711,7 @@ For cloud replication, follow [the AWS and local walkthrough](docs/REPRODUCE.md)
 2. Test a logistic regression or tree-based model on provider features against this transparent rule baseline.
 3. Refine weak rules and optimize thresholds using investigation costs, positive-case capture and subgroup fairness.
 4. Introduce historical provider baselines, incremental processing, data-quality alerts and robust event retry/idempotency controls.
-5. Build the planned Power BI dashboard with appropriate access controls and investigation feedback.
+5. Develop a governed investigation dashboard and incorporate investigator feedback as a future extension; no dashboard was built during this project.
 
 ### What I learned
 
