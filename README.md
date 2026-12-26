@@ -579,6 +579,15 @@ The following results evaluate each rule's **qualified provider flag** against t
 
 [Full rule evaluation table (CSV)](outputs/analysis/part5/04_rule_metrics.csv)
 
+<details>
+<summary>Original local rule-precision chart from the initial project</summary>
+
+![Original local reference rule precision](outputs/figures/rule_precision.png)
+
+*Original reference visualization:* compares rule precision and the baseline positive-label rate. It is retained for the learning history; the AWS rule-performance chart below is the primary evaluation because the approximate P05 cutoff differs slightly between runs.
+
+</details>
+
 ![Rule performance using AWS provider labels](outputs/analysis/part5/05_rule_performance.png)
 
 *What the graph says:* Some rules produce a highly precise but small queue, while others identify more positives with lower precision. R11 yields many negative-label reviews; P05 is also below the BRD's 30% rule-precision screening level. A low-precision signal might remain useful in combination with other rules, so we test the effect of removing it before recommending a change.
@@ -608,6 +617,15 @@ Use both absolute amounts and rates, because a month with more claims can natura
 
 [Monthly summary (CSV)](outputs/aws/2026-12-19/monthly_summary.csv)
 
+<details>
+<summary>Original local monthly flagged-amount chart</summary>
+
+![Original local reference monthly flagged reimbursement](outputs/figures/monthly_flagged_amount.png)
+
+*Original reference visualization:* total, High-tier and rule-flagged reimbursement by service month. The AWS chart below preserves the later cloud-export evaluation.
+
+</details>
+
 ![Monthly trends from AWS export](outputs/analysis/part5/07_monthly_trends.png)
 
 *What the graph says:* The blue series is total reimbursement, the orange series is reimbursement submitted by High-tier providers, and the green series is reimbursement associated with flagged claims. October's green-series peak suggests a month to inspect. High-tier provider reimbursement and flagged reimbursement overlap and should not be summed. The chart displays 2009 full-month totals, not the three January 2010 spillover claims.
@@ -618,11 +636,35 @@ Use both absolute amounts and rates, because a month with more claims can natura
 
 ## 10. AWS Deployment and Cloud Evidence
 
-The shared PySpark transformation pipeline was deployed to **AWS US East (Ohio), us-east-2**.
+The shared PySpark transformation pipeline was deployed to **AWS US East (Ohio), `us-east-2`**, using the synthetic reference batch `2026-12-19`. This phase was an important part of my learning journey: I moved a working local data pipeline into a managed cloud environment, configured permissions, handled actual job failures, verified output storage, cataloged the datasets and queried the results in Athena.
+
+The screenshots below are the actual AWS console evidence collected during the project. Account identifiers, personal details and selected identifiers were masked in the original public evidence package; the service configurations and observed execution statuses are preserved. The [AWS screenshot index](docs/aws_evidence/README.md) and [full learning report](REPORT.md) provide the same evidence with additional context.
+
+### A. AWS architecture and why each service was used
+
+```mermaid
+flowchart TD
+    R["S3 raw zone<br/>Batch CSVs and _READY marker"] --> G["AWS Glue 5.0 / PySpark<br/>ETL, flags, scores, summaries"]
+    R -. "Configured ObjectCreated event" .-> L["Lambda ingestion trigger<br/>Check required inputs and batch ID"]
+    L -. "Configured StartJobRun path" .-> G
+    IAM["IAM service roles<br/>S3, Glue, logging and notification access"] --> G
+    G --> C["S3 curated zone<br/>Five Parquet tables partitioned by batch_id"]
+    G --> O["S3 reporting zone<br/>Five CSV datasets and run_summary.json"]
+    C --> CR["Glue Crawler"]
+    CR --> DC["Glue Data Catalog<br/>claims_fraud database"]
+    DC --> A["Athena SQL queries<br/>Validation, tier analysis and exposure"]
+    A --> Q["S3 Athena query results"]
+    G -. "Configured terminal-state events" .-> E["EventBridge rule<br/>SUCCEEDED / FAILED / TIMEOUT"]
+    E -.-> N["Notification Lambda<br/>Read summary or failure message"]
+    O -. "Summary on success" .-> N
+    N -.-> S["SNS topic / confirmed email subscription"]
+```
+
+Solid paths show the core processing, storage and SQL stages demonstrated during the deployment. Dotted paths show configured automation; the successful Glue run does not independently prove automatic trigger invocation or email delivery. No Power BI dashboard was implemented, and it is not part of the workflow.
 
 | Service | Purpose in this project | Evidence / status |
 |---|---|---|
-| Amazon S3 | Store raw batch, curated Parquet, reporting CSVs and code | [Raw](docs/aws_evidence/02_s3_raw.png) · [Curated](docs/aws_evidence/03_s3_curated.png) · [Reporting](docs/aws_evidence/04_s3_reporting.png) |
+| Amazon S3 | Store raw batch, curated Parquet, reporting CSVs, code and query results | [Bucket](docs/aws_evidence/01_s3_bucket.png) · [Raw](docs/aws_evidence/02_s3_raw.png) · [Curated](docs/aws_evidence/03_s3_curated.png) · [Reporting](docs/aws_evidence/04_s3_reporting.png) |
 | AWS Glue 5.0 | Managed Spark ETL, detection rules and provider scores | [Configuration](docs/aws_evidence/05_glue_configuration.png) · [Successful run](docs/aws_evidence/06_glue_runs.png) |
 | AWS Glue Crawler and Catalog | Discover partitioned analytical tables and provide metadata | [Crawler](docs/aws_evidence/07_glue_crawler.png) · [Catalog](docs/aws_evidence/08_glue_catalog.png) |
 | Amazon Athena | Run SQL on cataloged data to validate results and examine business metrics | [Query history](docs/aws_evidence/12_athena_query_history.png) |
@@ -630,21 +672,169 @@ The shared PySpark transformation pipeline was deployed to **AWS US East (Ohio),
 | Amazon EventBridge and SNS | Configured job-state notification pipeline and confirmed SNS email subscription | [EventBridge](docs/aws_evidence/10_eventbridge_rule.png) · [SNS](docs/aws_evidence/11_sns_subscription.png) |
 | AWS IAM | Restrict roles and permissions for service access | [Policy templates](infra/iam/) |
 
-![AWS Glue run evidence — successful run and earlier failures](docs/aws_evidence/06_glue_runs.png)
+**Why these services rather than alternatives?** S3 separates storage from compute so batches can be retained and replayed without an always-running database. Glue runs the same PySpark code used locally, without maintaining an EMR or EC2 Spark cluster. Lambda handles small readiness events rather than processing the claims itself. Glue Catalog exposes schema and partitions; Athena runs on-demand SQL against the curated data instead of requiring a separate warehouse. Parquet is column-oriented for analytical queries, and CSV is convenient for reviewing or exporting results. The event-based notification path allows completion or failure to be communicated without polling manually; production deployments would require stronger retry, monitoring and idempotency controls.
 
-The successful Glue run followed two failed attempts. I learned how required runtime arguments (`RAW_PATH`, `BATCH_ID`) and S3 IAM permissions affect a batch. The folder-marker write required troubleshooting scoped permissions rather than granting unrestricted bucket access. The packaged policy includes a proposed reproduction correction; it was not deployed again to validate that changed template.
+### B. Amazon S3 — data landing and storage zones
 
-![Five cataloged analytical tables](docs/aws_evidence/08_glue_catalog.png)
+The project uses a dedicated S3 bucket with a logical separation of inputs, code, transformed results and reporting outputs:
 
-The five catalog tables support structured SQL analysis of claim flags, risk scores, rule metrics, tier summaries and monthly trends. Ten Athena queries are shown as completed; [SQL examples](sql/athena_analysis.sql) reconstruct the investigation queries from the evidence rather than representing a verbatim query-history export.
+```text
+s3://<project-bucket>/
+├── raw/2026-12-19/       # original synthetic input CSVs + _READY
+├── code/                  # Glue script and shared Python package
+├── curated/               # partitioned Parquet tables
+├── reporting/2026-12-19/ # CSV datasets and run_summary.json
+└── athena-results/        # query result location
+```
 
-### Output data design
+![AWS evidence 01 — S3 bucket and data zones](docs/aws_evidence/01_s3_bucket.png)
 
-- **Raw zone:** input CSV files and readiness marker.
-- **Curated zone:** five partitioned Parquet datasets by batch ID for efficient analytical queries.
-- **Reporting zone:** five CSV exports and JSON run summary, suitable for BI imports.
-- **Flagged-claims reporting extract:** includes rule-flagged claims plus claims from High-risk providers, so it is larger than the count of unique claim-rule flags.
-- **Completed reporting:** Athena SQL queries, exported summary tables and Python-generated analytical charts. No BI dashboard was implemented in this project.
+*What this screenshot shows:* the actual bucket with raw, curated, reporting, code and Athena-result prefixes. The zero-byte `curated_$folder$` object is a folder marker created by the writer, not an additional data table.
+
+![AWS evidence 02 — raw batch input files and readiness marker](docs/aws_evidence/02_s3_raw.png)
+
+*What this screenshot shows:* the four CSVs for the December 19 batch, plus the `_READY` marker. The marker is a convention for signaling that the batch inputs have been uploaded. It is not proof of exactly-once delivery or that automatic invocation took place.
+
+### C. AWS Glue — managed Spark execution, IAM and troubleshooting
+
+The [Glue job](glue/glue_job.py) imports the same `fraud_pipeline` package used by the local runner. The deployment script packages and uploads that shared code, then configures the Glue job. This avoids maintaining separate rule implementations for local and cloud execution.
+
+| Glue parameter | Meaning |
+|---|---|
+| `JOB_NAME` | Name of the Glue job |
+| `RAW_PATH` | S3 raw input location for the selected batch |
+| `CURATED_PATH` | Destination prefix for partitioned Parquet tables |
+| `REPORTING_PATH` | Destination prefix for per-batch reporting files |
+| `BATCH_ID` | Identifies the processing batch, separate from medical service dates |
+
+![AWS evidence 05 — Glue job details](docs/aws_evidence/05_glue_configuration.png)
+
+*What this screenshot shows:* Spark job type, Glue 5.0, Python 3 and G.1X workers. Glue 5.0 aligns with Spark 3.5 used in the local development environment. The actual run used 2 DPUs.
+
+![AWS evidence 06 — Glue job history: successful run and earlier failures](docs/aws_evidence/06_glue_runs.png)
+
+*What this screenshot shows:* one successful run of approximately **2 minutes 30 seconds, using 2 DPUs**, after two failed attempts. This is evidence of real managed-cloud processing, not a simulated deployment. The successful job represents approximately 0.083 DPU-hours (2 × 150 seconds / 3,600), excluding other services and failed runs; it does not establish the end-to-end SLA or total cloud cost.
+
+| Issue encountered in AWS | What I learned / how it was resolved |
+|---|---|
+| Missing required arguments `--RAW_PATH` and `--BATCH_ID` | Glue requires explicit runtime inputs when starting a batch manually. The input location and batch ID must be supplied along with the output locations. |
+| S3 `PutObject` access denied on `curated_$folder$` | A role needs permission for the actual S3 object keys written by Glue, including the folder marker. The permissions issue was corrected during the console exercise; the packaged policy includes a proposed narrowly scoped marker permission correction. The precise live policy edit was not exported, and the revised template was not deployed again for verification. |
+| Prior failed runs | Inspect run status and errors, correct the cause, then verify the successful run and output files. A configured job is not evidence of successful processing. |
+
+The original learning evidence remains visible rather than hiding the failed attempts. [IAM policy templates](infra/iam/) and the [deployment walkthrough](docs/REPRODUCE.md) explain the setup and reproduction steps.
+
+### D. Output data design — curated Parquet, reporting CSV and JSON
+
+After the successful job, I verified the generated datasets in S3. The Glue job writes the five curated tables as Parquet partitioned by `batch_id`, then produces five CSV reporting datasets and a JSON summary.
+
+![AWS evidence 03 — curated Parquet folders](docs/aws_evidence/03_s3_curated.png)
+
+*What this screenshot shows:* curated table prefixes for claim flags, provider scores, rule performance, risk tiers and monthly summaries. Partitioning makes it possible to distinguish snapshots and query selected batches.
+
+![AWS evidence 04 — reporting CSV and JSON folders](docs/aws_evidence/04_s3_reporting.png)
+
+*What this screenshot shows:* five reporting dataset folders and `run_summary.json` under the batch date. The actual downloaded AWS export contains five CSVs and one JSON file.
+
+| Output | Curated layer | Reporting layer | Business purpose |
+|---|---|---|---|
+| `claim_flags` | Parquet | — | Full claim-level screening and validation |
+| `provider_risk_scores` | Parquet | CSV | Provider investigation priority and rule explanations |
+| `rule_performance` | Parquet | CSV | Individual rule effectiveness and governance |
+| `tier_summary` | Parquet | CSV | Risk distribution, reference labels and exposure |
+| `monthly_summary` | Parquet | CSV | Service-month trend monitoring |
+| `flagged_claims` | — | CSV | Investigation detail for rule-flagged claims or High-tier providers |
+| `run_summary.json` | — | JSON | Batch-level counts, tier statistics and provider thresholds; intended notification summary |
+
+The `flagged_claims` reporting extract is larger than the number of unique claims triggering claim rules. It includes **101,054 unique claims**: 32,094 rule-flagged claims plus 83,960 claims from High-risk providers, minus 15,000 claims in both groups. This distinction prevents overstating the claim-rule flag rate and allows investigators to see additional provider context.
+
+The public repository preserves the [actual AWS aggregate CSVs and run summary](outputs/aws/2026-12-19/). Row-level investigation exports are kept separate from the public portfolio. No BI dashboard was implemented.
+
+### E. Glue Crawler and Data Catalog — making S3 data queryable
+
+A Glue crawler discovers schemas and partitions from the curated data and registers table metadata. This lets Athena query the Parquet files using named tables rather than manually defining every schema each time.
+
+![AWS evidence 07 — Glue crawler completion and table discovery](docs/aws_evidence/07_glue_crawler.png)
+
+*What this screenshot shows:* crawler state READY after a completed run lasting **39 seconds**, with five table changes and five partition changes. The crawler had finished; it was not actively running at the time of the captured state.
+
+![AWS evidence 08 — five Glue Data Catalog analytical tables](docs/aws_evidence/08_glue_catalog.png)
+
+*What this screenshot shows:* the `claims_fraud` database containing five tables: `claim_flags`, `monthly_summary`, `provider_risk_scores`, `rule_performance` and `tier_summary`. These represent the curated analytical layer, not the original raw CSV schema.
+
+### F. AWS Lambda, EventBridge and SNS — configured batch orchestration
+
+The project also configured event-based components to reduce manual work in a repeatable batch pipeline.
+
+```text
+S3 _READY event (configured)
+    -> ingestion Lambda checks required input file names
+    -> Lambda supplies batch arguments and calls Glue StartJobRun
+Glue terminal job state (configured)
+    -> EventBridge filters job state changes
+    -> notification Lambda reads summary on success or failure message
+    -> SNS publishes to the confirmed email subscription
+```
+
+![AWS evidence 09 — S3 event trigger connected to Lambda](docs/aws_evidence/09_lambda_trigger.png)
+
+*What this screenshot shows:* S3 attached to the `claims-fraud-etl-trigger` Lambda. The [trigger handler](lambda/trigger_glue/handler.py) checks three mandatory input files; the provider-label file is optional. It passes the batch's raw location and ID, plus curated/reporting destinations, to Glue. The screenshot proves configuration, not an observed invocation.
+
+![AWS evidence 10 — EventBridge rule for Glue terminal states](docs/aws_evidence/10_eventbridge_rule.png)
+
+*What this screenshot shows:* enabled EventBridge rule matching Glue Job State Change events for `claims-fraud-etl` with `SUCCEEDED`, `FAILED` and `TIMEOUT`. The [notification Lambda](lambda/notify_results/handler.py) is designed to obtain the job arguments, read the JSON summary on success and send the batch status through SNS.
+
+![AWS evidence 11 — confirmed SNS email subscription](docs/aws_evidence/11_sns_subscription.png)
+
+*What this screenshot shows:* a confirmed email subscription on the `claims-fraud-alerts` SNS topic. The personal email endpoint is masked. A confirmed subscription is not an actual delivered job notification; delivery logs or a received email were not provided.
+
+### G. Amazon Athena — SQL validation and business analysis
+
+With the five curated tables registered, I used Athena to query the batch. This translates the cloud processing results into SQL-accessible analytical evidence and helps reconcile the AWS output against the local pipeline.
+
+![AWS evidence 12 — ten completed Athena queries](docs/aws_evidence/12_athena_query_history.png)
+
+*What this screenshot shows:* ten recent queries in Completed status, including metadata inspection and business analysis. The [Athena SQL file](sql/athena_analysis.sql) reconstructs these questions from the visible history; it is not a verbatim export of AWS query text or individual result files.
+
+| Query category | Business or technical question answered |
+|---|---|
+| SHOW TABLES / DESCRIBE | Were the correct tables and fields cataloged? |
+| Claim reconciliation | Do total claims, unique claims and reimbursement reconcile? |
+| Inpatient vs. outpatient | Which claim types concentrate alerts and financial exposure? |
+| Risk-tier analysis | How many providers fall into each risk tier? |
+| Provider ranking | Which providers should be prioritized for review? |
+| Exposure by tier | How much associated reimbursement is concentrated by risk tier? |
+| Evaluation counts | How many positive and negative labels are selected or missed? |
+| Monthly summary | How does flagged exposure change by service month? |
+| Rule performance | Which rules are strong and which should be reviewed or refined? |
+
+For example, this reconstructed reconciliation query shows how we can verify the actual batch without running the Spark pipeline again:
+
+```sql
+SELECT COUNT(*) AS total_claims,
+       COUNT(DISTINCT claim_id) AS unique_claims,
+       SUM(any_rule) AS flagged_claims,
+       SUM(amount_reimbursed) AS total_reimbursement
+FROM claims_fraud.claim_flags
+WHERE batch_id = '2026-12-19';
+```
+
+The result expected from the saved batch aggregates is 558,464 claims, 558,464 unique claims, 32,094 rule-flagged claims and $499,570,320 total reimbursement. Individual Athena result files were not captured, so these expected reconciliation values come from the preserved batch outputs and local checks, not an invented Athena screenshot.
+
+### H. Cloud replication, validation and what I learned
+
+| Deployment stage | What to do when reproducing the project |
+|---|---|
+| 1. Cloud setup | Choose Ohio (`us-east-2`), authenticate AWS CLI or CloudShell, check account, permissions and budget; review the deployment and IAM files. |
+| 2. Provision demo resources | Review [infra/deploy.sh](infra/deploy.sh), configure the bucket, roles, Glue job, Lambdas, EventBridge and SNS in a fresh dedicated environment. |
+| 3. Land data | Upload the four approved synthetic CSVs to `raw/<batch_id>/`, then a single `_READY` marker. Verify files and any job run before starting another. |
+| 4. Process and validate | Run or monitor Glue with required batch arguments, inspect results in S3, and reconcile aggregate counts and reimbursement. |
+| 5. Catalog and query | Run the crawler, verify five tables in `claims_fraud`, configure Athena's results location, and query a single batch. |
+| 6. Export and document | Save the reporting outputs and redacted console evidence, evaluate scores, and document actual results versus intended automation. |
+| 7. Manage costs | Check for active jobs/crawlers, stop idle interactive compute if present and avoid rerunning jobs unnecessarily. Review storage/log costs and only tear down resources after saving evidence and explicitly checking the deletion scope. |
+
+Use the [full step-by-step reproduction guide](docs/REPRODUCE.md) for environment variables and example commands. Do not execute the deployment or [teardown script](infra/teardown.sh) against live resources merely to reproduce documentation. No teardown or fresh deployment was performed as part of preparing this README.
+
+**Key learning:** The cloud project is not simply a notebook uploaded to AWS. It connects raw files, shared Spark transformations, IAM permissions, partitioned storage, metadata discovery, SQL analysis, reporting export and configured event notifications. The successful AWS run and actual screenshots establish the completed stages; they do not establish that the full notification workflow or a production SLA was independently verified.
 
 ---
 
